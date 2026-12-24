@@ -9,20 +9,23 @@
 > **48** 辆 ShapeNet 汽车 · **384** 个观察视角 · **3** 档低采样率 · **4** 种算法对照  
 > LiteUnfold V3 在 5% 采样率下达到 **0.957 IoU**；相较本项目的 TransUNet64 基线，FP32 推理约快 **8.9×**。
 
-<p align="center">
-  <img src="results/benchmark.svg" alt="Comparison of GI, TV, LiteUnfold V3 and TransUNet64 on held-out cars at 1%, 2% and 5% sampling rates" width="900">
-</p>
-
 <a id="reconstruction"></a>
 
 ## 3D Reconstruction · 三维重建
 
-| 对照实验 | 实际输出 |
-| --- | --- |
-| GI / TV / LiteUnfold V3 | [查看同一测试汽车的三维点云对照图](https://colab.research.google.com/drive/1N94iLv1I58M_uUeLnal5s7oIv5yhiu_9#scrollTo=1dyI27yjHOBC) |
-| TransUNet64 | [查看 1%、2%、5% 采样率重建图与训练日志](https://colab.research.google.com/drive/1N94iLv1I58M_uUeLnal5s7oIv5yhiu_9#scrollTo=YOwZT__KPAKx) |
+### GI / TV / LiteUnfold V3
 
-以上是实际计算得到的点云，使用统一坐标、尺度与观察角度，可以直接比较噪点、轮廓缺失和几何一致性。原始图与 PLY 保存在私有 Colab 实验记录中，访问需要相应权限。
+![Actual held-out ShapeNet car point clouds: reference, GI, TV and LiteUnfold V3 at 1%, 2% and 5% sampling](results/paired_cars.png)
+
+同一辆独立测试汽车，由 8 个视角与已知深度分箱生成的实际点云。三行分别为 1%、2%、5% 采样率；四列分别为参考点云、GI、TV、LiteUnfold V3。统一尺度与观察方向，直接呈现背景噪点与轮廓恢复。
+
+### TransUNet64 · FP32
+
+![Actual held-out ShapeNet car point clouds: reference and TransUNet64 at 1%, 2% and 5% sampling](results/transunet_paired_cars.png)
+
+同一测试汽车的 TransUNet64 对照。两张图均直接提取自原始 Colab 已保存的正式实验输出（不是重新生成的效果图）；参考点云来自已知深度分箱下的栅格化表面。
+
+[LiteUnfold V3 / GI / TV 原始输出](https://colab.research.google.com/drive/1N94iLv1I58M_uUeLnal5s7oIv5yhiu_9#scrollTo=1dyI27yjHOBC) · [TransUNet64 FP32 原始输出与日志](https://colab.research.google.com/drive/1N94iLv1I58M_uUeLnal5s7oIv5yhiu_9#scrollTo=YOwZT__KPAKx)
 
 <a id="method"></a>
 
@@ -70,6 +73,10 @@ flowchart LR
 | 测量噪声 | 2% 相对 RMS 高斯噪声 |
 | 训练 | 12 epochs；最佳验证集 checkpoint |
 | 评价 | 同一测试矩阵与噪声；仅在验证集选阈值 |
+
+<p align="center">
+  <img src="results/benchmark.svg" alt="Comparison of GI, TV, LiteUnfold V3 and TransUNet64 on held-out cars at 1%, 2% and 5% sampling rates" width="900">
+</p>
 
 ### 2D Slice IoU ↑
 
@@ -137,6 +144,8 @@ Ghost-Imaging-3D/
 │   ├── models.py          # GI、TV、LiteUnfold、TransUNet
 │   └── experiment.py      # 训练、阈值选择、独立评估、点云导出
 ├── results/
+│   ├── paired_cars.png    # GI / TV / LiteUnfold 实际点云对照
+│   ├── transunet_paired_cars.png # TransUNet 实际点云对照
 │   ├── benchmark.svg      # 四种方法的对照曲线
 │   ├── benchmark.csv      # 真实测试指标
 │   ├── liteunfold_training.csv
