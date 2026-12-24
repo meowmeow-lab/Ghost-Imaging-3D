@@ -1,24 +1,87 @@
-# Ghost Imaging 3D | 三维鬼成像重建
+# Ghost-Imaging-3D
 
-**Physics-guided low-sampling reconstruction · PyTorch · ShapeNetCore · Google Colab**
+**Physics-guided 3D reconstruction from low-sampling ghost imaging**
 
-在低采样率下，从模拟的单像素桶探测信号恢复二维深度切片，再将多视角切片反投影为三维点云。项目从传统相关成像和 TV 正则化开始，独立实现轻量物理引导展开网络 LiteUnfold V3，并适配原始项目的 TransUNet 网络结构进行对照。原始项目：[Carjz/Ghost_Image](https://github.com/Carjz/Ghost_Image)。本项目的实验采用已知深度分箱，不声称能从无深度信息的测量恢复绝对深度。
+三维鬼成像物理仿真与轻量重建网络。给定少量模拟桶探测测量值，恢复二维深度切片，并通过多视角几何反投影重建汽车点云。
 
-## Results · 2026-12-24
+[📊 实验结果](#results) · [▶ 3D 重建预览](#reconstruction) · [系统架构](#method) · [复现实验](#quick-start)
 
-同一 ShapeNetCore 汽车类别的 48 辆车（训练 32、验证 8、独立测试 8），每辆 8 个视角、28 个深度分箱、64×64 切片，合计 384 个视角和 4,845 个非空切片。三个采样率共享嵌套散斑矩阵，并加入 2% 相对 RMS 高斯测量噪声。各方法使用相同测试信号；阈值仅在验证集选择。
+> **48** 辆 ShapeNet 汽车 · **384** 个观察视角 · **3** 档低采样率 · **4** 种算法对照  
+> LiteUnfold V3 在 5% 采样率下达到 **0.957 IoU**；相较本项目的 TransUNet64 基线，FP32 推理约快 **8.9×**。
 
-![Four-method benchmark chart](results/benchmark.svg)
+<p align="center">
+  <img src="results/benchmark.svg" alt="Comparison of GI, TV, LiteUnfold V3 and TransUNet64 on held-out cars at 1%, 2% and 5% sampling rates" width="900">
+</p>
 
-### 2D slice IoU ↑
+<a id="reconstruction"></a>
 
-| Sampling | GI | TV | TransUNet64 | LiteUnfold V3 |
+## 3D Reconstruction · 三维重建
+
+| 对照实验 | 实际输出 |
+| --- | --- |
+| GI / TV / LiteUnfold V3 | [查看同一测试汽车的三维点云对照图](https://colab.research.google.com/drive/1N94iLv1I58M_uUeLnal5s7oIv5yhiu_9#scrollTo=1dyI27yjHOBC) |
+| TransUNet64 | [查看 1%、2%、5% 采样率重建图与训练日志](https://colab.research.google.com/drive/1N94iLv1I58M_uUeLnal5s7oIv5yhiu_9#scrollTo=YOwZT__KPAKx) |
+
+以上是实际计算得到的点云，使用统一坐标、尺度与观察角度，可以直接比较噪点、轮廓缺失和几何一致性。原始图与 PLY 保存在私有 Colab 实验记录中，访问需要相应权限。
+
+<a id="method"></a>
+
+## Method · 物理模型与网络设计
+
+### 01 · Why
+
+传统相关鬼成像（GI）在极低采样率下容易产生背景噪点；TV 正则化可以改善重建，但需要多次迭代。大参数量的深度学习网络又带来较高的训练和推理开销。
+
+本项目测试一条更轻量的技术路线：在可解释的测量模型中嵌入可学习卷积先验，使网络在每次迭代中同时利用测量一致性与图像结构信息。
+
+### 02 · Pipeline
+
+```mermaid
+flowchart LR
+    A["ShapeNet 3D mesh"] --> B["Multi-view rasterization"]
+    B --> C["Depth-bin slices"]
+    C --> D["Gaussian sensing: b = Ax + noise"]
+    D --> E["GI / TV / LiteUnfold / TransUNet"]
+    E --> F["Occupancy masks"]
+    F --> G["Back-projection + voxel fusion"]
+    G --> H["3D point cloud"]
+    H --> I["F-score"]
+    F --> J["Slice IoU"]
+```
+
+- **物理仿真**：通过正交相机栅格化网格，构造已知深度分箱的占据切片；高斯散斑矩阵 (A) 与切片 (x) 生成桶测量 (b)。
+- **LiteUnfold V3**：3 次展开迭代，测量残差反投影结合共享膨胀卷积先验；通过 sigmoid、前景加权 BCE 和 Dice 损失改善稀疏前景恢复。
+- **TransUNet64**：5 级卷积编码、6 层 16 头注意力及 U-Net 跳连解码，适配 64×64 输入并修正 attention 的 batch 维度。
+- **三维恢复**：使用已知的相机姿态及深度箱中心，反投影预测掩膜并进行体素去重，输出 PLY 点云。
+
+<a id="results"></a>
+
+## Results · 实验结果
+
+**实验日期：2026-12-24 · Tesla T4 · 独立测试集 8 辆车**
+
+| 实验设置 | 参数 |
+| --- | --- |
+| 训练 / 验证 / 测试 | 32 / 8 / 8，按对象划分 |
+| 视角与深度 | 每辆 8 视角 × 28 个已知深度分箱 |
+| 分辨率 | 64 × 64 |
+| 非空切片 | 4,845 |
+| 测量次数 | 41 / 82 / 205（约 1% / 2% / 5%） |
+| 测量噪声 | 2% 相对 RMS 高斯噪声 |
+| 训练 | 12 epochs；最佳验证集 checkpoint |
+| 评价 | 同一测试矩阵与噪声；仅在验证集选阈值 |
+
+### 2D Slice IoU ↑
+
+| Sampling | GI | TV | TransUNet64 | **LiteUnfold V3** |
 | --- | ---: | ---: | ---: | ---: |
-| 1% (41) | 0.111 | 0.080 | 0.417 | **0.463** |
-| 2% (82) | 0.208 | 0.372 | 0.632 | **0.741** |
-| 5% (205) | 0.391 | 0.773 | 0.808 | **0.957** |
+| 1% | 0.111 | 0.080 | 0.417 | **0.463** |
+| 2% | 0.208 | 0.372 | 0.632 | **0.741** |
+| 5% | 0.391 | 0.773 | 0.808 | **0.957** |
 
-### 3D point-cloud F-score ↑ (tolerance = 0.035 normalized vehicle lengths)
+### 3D Point-cloud F-score ↑
+
+距离容差为归一化车身长度的 0.035。
 
 | Sampling | GI | TV | TransUNet64 | LiteUnfold V3 |
 | --- | ---: | ---: | ---: | ---: |
@@ -26,63 +89,68 @@
 | 2% | 0.298 | 0.717 | **0.959** | 0.934 |
 | 5% | 0.614 | 0.915 | 0.984 | **0.988** |
 
-### Efficiency
+### Model Efficiency
 
-| Network | Trainable parameters | FP32 T4 per slice |
+| Model | Parameters | FP32 inference / slice |
 | --- | ---: | ---: |
-| LiteUnfold V3 | 11,449 | ~0.23 ms |
-| TransUNet64 | 101,365,569 | ~2.04 ms |
+| LiteUnfold V3 | **11,449** | **≈ 0.23 ms** |
+| TransUNet64 | 101,365,569 | ≈ 2.04 ms |
 
-LiteUnfold V3 在切片 IoU 和计算效率上领先，推理约快 8.9 倍；但在 1%、2% 极低采样率下，TransUNet64 的三维 F-score 更高。二者说明局部切片精度和整车几何完整性并非同一个评价维度。
+**结论：** LiteUnfold V3 在三档采样率的二维切片 IoU 均领先，而且更轻量；TransUNet64 在 1% 和 2% 采样率的三维点云 F-score 则更高。二维切片精度与整车几何完整性是两个不同的评价维度。
 
-### Reconstruction preview and raw records
+**实验迭代。** TransUNet 初版 AMP 训练从第 2 轮出现 NaN。改用 FP32、AdamW 学习率 0.0003 和有限梯度检查后，完成全部 12 轮训练，最佳验证 checkpoint 为第 11 轮。LiteUnfold V3 采用学习率 0.001，第 10 轮验证表现最佳。
 
-- [Colab: GI / TV / LiteUnfold V3 点云对照图](https://colab.research.google.com/drive/1N94iLv1I58M_uUeLnal5s7oIv5yhiu_9#scrollTo=1dyI27yjHOBC)
-- [Colab: TransUNet64 点云对照与完整训练日志](https://colab.research.google.com/drive/1N94iLv1I58M_uUeLnal5s7oIv5yhiu_9#scrollTo=YOwZT__KPAKx)
-- [四组算法结果 CSV](results/benchmark.csv) · [LiteUnfold 训练日志](results/liteunfold_training.csv) · [TransUNet 训练日志](results/transunet_training.csv)
+[完整对照 CSV](results/benchmark.csv) · [LiteUnfold 训练记录](results/liteunfold_training.csv) · [TransUNet 训练记录](results/transunet_training.csv)
 
-点云图来自真实模拟测量后的预测掩膜，不使用真实逐像素深度回填。Colab 私有笔记本中有可下载的结果 ZIP，包含实际三维 PLY、指标及对照图；仓库不重新分发受限 ShapeNet 派生数据。TransUNet 406 MB 权重曾生成，但未持久归档。LiteUnfold 的私有实验 ZIP 包含权重。上表数值来自已完成的 Colab GPU 实验；GI/TV/V3 为日志保留的小数位，0.00 ms 是其显示精度而非零耗时。
+<a id="quick-start"></a>
 
-## Architecture
+## Quick Start · 复现实验
 
-```text
-ShapeNet car mesh → multi-view orthographic rasterization → known-depth occupancy slices
-                 → Gaussian sensing matrix A → bucket signal b = Ax + noise
-                 → GI / TV / LiteUnfold V3 / TransUNet64
-                 → binary mask (validation-selected threshold)
-                 → back-project & voxel deduplicate → point cloud → IoU / F-score
-```
-
-- **GI:** centered second-order correlation; vectorized matrix multiplication.
-- **TV:** 100 primal-dual steps, λ = 0.005, fixed pilot budget, not convergence-tuned.
-- **LiteUnfold V3:** three unfolded iterations, measurement residual backprojection and a shared dilated convolutional prior; smooth logits/sigmoid, foreground-weighted BCE + Dice.
-- **TransUNet64:** five convolutional stages (64/128/256/512/1024), six 16-head attention blocks, U-Net skip connections with stride-2 upsampling; corrected batch-first axis. First mixed-precision experiment became nonfinite after epoch 1; FP32 rerun with AdamW LR 0.0003 and finite gradient checks trained all 12 epochs. V3 used LR 0.001.
-
-Both learned networks ran 12 epochs, each selecting its best validation checkpoint (V3 epoch 10, TransUNet64 epoch 11). This is a **64×64 adaptation**, not a reproduction of the upstream 512×512 model, weights, or published performance; upstream does not provide a directly comparable benchmark.
-
-## Reproduce
-
-The source is a modular refactoring of the executed Colab code. For the exact executed notebook and its logged outputs, use the links above. The modular CLI has been syntax-checked; a separate end-to-end rerun of this repository has not been performed. CUDA/PyTorch is required for the full experiment.
+**环境：** Python、CUDA 兼容的 PyTorch 环境（完整训练在 T4 上完成），以及已获批的 [ShapeNetCore](https://huggingface.co/datasets/ShapeNet/ShapeNetCore) 访问权限。请通过环境变量或 Colab Secrets 设置自己的 `HF_TOKEN`，不要将令牌写入源码。
 
 ```bash
+git clone https://github.com/meowmeow-lab/Ghost-Imaging-3D.git
+cd Ghost-Imaging-3D
 pip install -r requirements.txt
-# Obtain official ShapeNetCore approval at https://huggingface.co/datasets/ShapeNet/ShapeNetCore
-# Set HF_TOKEN securely in your environment (or in Colab Secrets).
+
+# 1. Build a disjoint train/validation/test dataset
 python -m src.dataset
+
+# 2. Train both networks
 python -m src.experiment train --model liteunfold
 python -m src.experiment train --model transunet
+
+# 3. Evaluate all four methods and export results
 python -m src.experiment evaluate
 ```
 
-生成的 masked-slice cache、训练权重、PLY、实验日志写入 `data/` 与 `runs/`，默认不进入 Git。下载仅通过 HTTP Range 获取指定汽车 OBJ；若上游 ZIP 不支持 Range，程序失败退出，不会回退到整包下载。ShapeNetCore 访问、使用与再分发须遵从数据集许可。
+预期输出：`DATASET_READY`、各网络的训练记录，以及 `runs/comparison/` 下的点云、对照图、`test_metrics.csv` 和 `test_summary.json`。数据与实验输出目录可通过 `GHOST_DATA_ROOT` 和 `GHOST_RUN_ROOT` 自定义。
 
-## Repository
+> 原始 Colab 实验已完成 GPU 验证；本仓库为模块化整理版，已进行 Python 语法检查，尚未在全新环境端到端重跑。ShapeNet 下载仅获取授权的 OBJ 区间；服务器若不支持 Range，程序会停止而非下载整包。
 
-- `src/dataset.py`: object-disjoint dataset generation, camera calibration geometry, range download.
-- `src/models.py`: four reconstruction methods.
-- `src/experiment.py`: training, validation-only threshold selection, paired evaluation and point-cloud export.
-- `results/`: aggregate benchmark, training curves and experiment records.
+## Project Structure
 
-## Limitations
+```text
+Ghost-Imaging-3D/
+├── src/
+│   ├── dataset.py         # 数据集、正交栅格化、深度分箱
+│   ├── models.py          # GI、TV、LiteUnfold、TransUNet
+│   └── experiment.py      # 训练、阈值选择、独立评估、点云导出
+├── results/
+│   ├── benchmark.svg      # 四种方法的对照曲线
+│   ├── benchmark.csv      # 真实测试指标
+│   ├── liteunfold_training.csv
+│   └── transunet_training.csv
+└── requirements.txt
+```
 
-Small car-only simulation, known camera poses and depth-bin boundaries, one held-out sensing matrix, fixed TV iteration budget, single training seed; no experimental optical hardware validation or broad cross-category generalization. The result demonstrates engineering feasibility under this specific protocol, not unknown-depth recovery or real-world optical performance.
+## Scope & Attribution
+
+- 本项目是已知相机姿态与深度分箱下的物理仿真，不是从无深度信息的桶测量直接推断绝对深度，也未验证真实光学硬件。
+- 数据仅覆盖 48 辆汽车；单训练种子、单独立测试矩阵、固定 TV 迭代预算（100 步，λ=0.005）。结论不外推至所有物体类别或真实传感器。
+- 原始项目：[Carjz/Ghost_Image](https://github.com/Carjz/Ghost_Image)。TransUNet64 是独立实现的低分辨率结构适配，并非上游 512×512 权重或结果的复现。
+- ShapeNet 数据遵循其访问和使用许可，不在仓库分发原始数据、派生 PLY 或访问令牌。LiteUnfold 私有实验 ZIP 中有权重；TransUNet 权重未持久归档。本仓库尚未单独声明开源许可证。
+
+---
+
+**Research & engineering by [MeowMeow Lab](https://github.com/meowmeow-lab).**
