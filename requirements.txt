@@ -1,0 +1,7 @@
+numpy
+torch
+trimesh
+numba
+requests
+scipy
+matplotlib
